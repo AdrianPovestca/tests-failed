@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>npm test</title>
+<style>
+  :root {
+    --bg: #0b0d11;
+    --fg: #d6d9df;
+    --dim: #7b8492;
+    --green: #3fb950;
+    --red: #ff4d5e;
+    --tag-red: #d1001f;
+    --tag-green: #1f8f3a;
+  }
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    overflow: hidden;
+    cursor: default;
+  }
+  #term {
+    position: absolute;
+    inset: 0;
+    padding: 5vh 5vw;
+    box-sizing: border-box;
+    font-size: clamp(15px, 2.1vw, 30px);
+    line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    overflow: hidden;
+    white-space: pre;
+  }
+  .l { flex: none; }
+  .ok { color: var(--green); }
+  .bad { color: var(--red); }
+  .dim { color: var(--dim); }
+  .tag { padding: 0 .6ch; font-weight: 700; color: #fff; }
+  .tag.fail { background: var(--tag-red); }
+  .tag.pass { background: var(--tag-green); }
+  .sum { font-size: 1.35em; font-weight: 700; }
+  .sum .n { color: var(--red); }
+
+  #wash {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: #d1001f;
+    opacity: 0;
+  }
+  #wash.on { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { opacity: .32; }
+    50% { opacity: .55; }
+  }
+
+  #hint {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 8vw;
+    font-size: clamp(16px, 2vw, 26px);
+    line-height: 1.7;
+    color: var(--dim);
+    background: var(--bg);
+  }
+  #hint b { color: var(--fg); }
+  #hint.gone { display: none; }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<div id="wash"></div>
+<div id="hint">
+  <div>
+    <b>SPACE</b> to start (press again to restart)<br>
+    <b>F</b> for fullscreen<br><br>
+    Start your phone recording first, then press SPACE.<br>
+    Red light starts at 3 seconds.
+  </div>
+</div>
+
+<script>
+(function () {
+  var term = document.getElementById('term');
+  var wash = document.getElementById('wash');
+  var hint = document.getElementById('hint');
+  var timers = [];
+
+  var suites = [
+    { path: 'src/utils/format.test.ts', pass: true, tests: [
+      'formats currency', 'formats dates', 'trims whitespace'
+    ]},
+    { path: 'src/auth/login.test.ts', tests: [
+      'returns a session token', 'rejects a wrong password', 'refreshes expired tokens',
+      'logs out on all devices', 'locks the account after 5 attempts'
+    ]},
+    { path: 'src/auth/signup.test.ts', tests: [
+      'creates a new user', 'hashes the password', 'sends a welcome email',
+      'blocks duplicate emails', 'validates email format'
+    ]},
+    { path: 'src/cart/cart.test.ts', tests: [
+      'adds an item', 'removes an item', 'updates quantity',
+      'applies a discount code', 'keeps items after refresh'
+    ]},
+    { path: 'src/payments/checkout.test.ts', tests: [
+      'charges the card once', 'handles declined cards', 'calculates tax',
+      'sends a receipt', 'refunds an order'
+    ]},
+    { path: 'src/api/users.test.ts', tests: [
+      'returns the current user', 'paginates results', 'rejects invalid ids',
+      'rate limits requests', 'caches responses'
+    ]},
+    { path: 'src/api/orders.test.ts', tests: [
+      'creates an order', 'lists past orders', 'cancels an order',
+      'updates shipping address', 'validates stock'
+    ]},
+    { path: 'src/db/migrations.test.ts', tests: [
+      'runs all migrations', 'rolls back cleanly', 'seeds default data',
+      'keeps foreign keys', 'handles empty tables'
+    ]},
+    { path: 'src/search/index.test.ts', tests: [
+      'indexes new products', 'ranks by relevance', 'handles typos',
+      'filters by price', 'clears stale results', 'handles an empty query'
+    ]},
+    { path: 'src/notifications/push.test.ts', tests: [
+      'sends on a new order', 'respects quiet hours', 'retries on failure',
+      'groups similar alerts', 'unsubscribes cleanly', 'stores read state'
+    ]}
+  ];
+
+  function at(ms, fn) { timers.push(setTimeout(fn, ms)); }
+
+  function line(html, cls) {
+    var d = document.createElement('div');
+    d.className = 'l' + (cls ? ' ' + cls : '');
+    d.innerHTML = html;
+    term.appendChild(d);
+    // keep the DOM small; older lines are scrolled out anyway
+    while (term.children.length > 120) term.removeChild(term.firstChild);
+  }
+
+  function reset() {
+    timers.forEach(clearTimeout);
+    timers = [];
+    term.innerHTML = '';
+    wash.className = '';
+  }
+
+  function run() {
+    reset();
+    hint.className = 'gone';
+
+    // calm phase: 0 - 3 s
+    at(0,    function () { line('&gt; ai: refactor complete. all done \u2705', 'ok'); });
+    at(800,  function () { line('&gt; everything works. ship it.', 'ok'); });
+    at(1700, function () { line('<span class="dim">$</span> npm test'); });
+    at(2400, function () { line('', ''); line('<span class="dim">Running 50 tests...</span>'); });
+
+    // failure cascade: starts at 3 s
+    var t = 3000;
+    var step = 24;
+    at(t, function () { wash.className = 'on'; });
+
+    suites.forEach(function (s) {
+      (function (suite, start) {
+        at(start, function () {
+          line('');
+          line('<span class="tag ' + (suite.pass ? 'pass">PASS' : 'fail">FAIL') + '</span> ' + suite.path);
+        });
+      })(s, t);
+      t += step;
+      s.tests.forEach(function (name) {
+        (function (n, start, pass) {
+          at(start, function () {
+            var ms = 3 + Math.floor(Math.random() * 40);
+            line(pass
+              ? '  <span class="ok">\u2713</span> ' + n + ' <span class="dim">(' + ms + ' ms)</span>'
+              : '  <span class="bad">\u2715</span> ' + n + ' <span class="dim">(' + ms + ' ms)</span>');
+          });
+        })(name, t, !!s.pass);
+        t += step;
+      });
+    });
+
+    // summary
+    t += 250;
+    at(t, function () {
+      line('');
+      line('Test Suites: <span class="bad">9 failed</span>, <span class="ok">1 passed</span>, 10 total');
+      line('<span class="sum">Tests:       <span class="n">47 failed</span>, <span class="ok">3 passed</span>, 50 total</span>');
+      line('Time:        4.21 s', 'dim');
+    });
+  }
+
+  function toggleFullscreen() {
+    var el = document.documentElement;
+    if (!document.fullscreenElement) {
+      if (el.requestFullscreen) el.requestFullscreen();
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen();
+    }
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.code === 'Space') { e.preventDefault(); run(); }
+    else if (e.key === 'f' || e.key === 'F') { toggleFullscreen(); }
+  });
+  document.addEventListener('click', run);
+})();
+</script>
+</body>
+</html>
